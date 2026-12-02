@@ -157,18 +157,27 @@ final class FTMZI_Admin {
 				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 				'importStats' => $this->get_import_log_summary(),
 				'strings' => array(
+					/* translators: %d: number of queued files. */
 					'preparing'     => __( 'Preparing %d files.', 'fangtao-md-io' ),
+					/* translators: %s: filename being imported. */
 					'importing'     => __( 'Importing: %s', 'fangtao-md-io' ),
 					'waiting'       => __( 'Waiting to start import.', 'fangtao-md-io' ),
 					'pending'       => __( 'Waiting', 'fangtao-md-io' ),
 					'processing'    => __( 'Processing', 'fangtao-md-io' ),
+					/* translators: %d: number of imported content items. */
 					'success'       => __( 'Imported %d content items.', 'fangtao-md-io' ),
+					/* translators: 1: imported content count, 2: failed content count. */
 					'partial'       => __( 'Imported %1$d content items; %2$d failed.', 'fangtao-md-io' ),
 					'skipped'       => __( 'Skipped: no supported Markdown document was found in the archive.', 'fangtao-md-io' ),
+					/* translators: %s: explanation of the import failure. */
 					'failed'        => __( 'Import failed: %s', 'fangtao-md-io' ),
-					'networkFailed' => __( 'Request failed. Check the network connection or server log.', 'fangtao-md-io' ),
+					'networkFailed' => __( 'Could not confirm the import result. Refresh and check the import log before retrying.', 'fangtao-md-io' ),
+					/* translators: 1: imported content count, 2: failed file count, 3: skipped file count. */
 					'completed'     => __( 'Import complete: %1$d created, %2$d files failed, %3$d files skipped.', 'fangtao-md-io' ),
-					'buttonLoading' => __( 'Importing in batches…', 'fangtao-md-io' ),
+					/* translators: %d: number of import warnings. */
+					'warnings'      => __( 'Warnings: %d.', 'fangtao-md-io' ),
+					'editImported'  => __( 'Edit imported content', 'fangtao-md-io' ),
+					'buttonLoading' => __( 'Importing...', 'fangtao-md-io' ),
 					'buttonDefault' => __( 'Upload and Import', 'fangtao-md-io' ),
 					'clearLogsConfirmation' => __( 'Clear all import statistics and logs? This will not delete posts, media files, or settings.', 'fangtao-md-io' ),
 				),
@@ -268,8 +277,7 @@ final class FTMZI_Admin {
 
 		check_admin_referer( 'ftmzi_export', 'ftmzi_nonce' );
 
-		$post_ids = isset( $_GET['post_ids'] ) ? (array) wp_unslash( $_GET['post_ids'] ) : array();
-		$post_ids = array_map( 'absint', $post_ids );
+		$post_ids = isset( $_GET['post_ids'] ) ? array_map( 'absint', (array) wp_unslash( $_GET['post_ids'] ) ) : array();
 
 		$extension = isset( $_GET['extension'] ) ? strtolower( sanitize_text_field( wp_unslash( $_GET['extension'] ) ) ) : 'md';
 		$this->download_export( $post_ids, $extension );
@@ -364,8 +372,9 @@ final class FTMZI_Admin {
 		header( 'Content-Type: application/zip' );
 		header( 'Content-Disposition: attachment; filename="' . str_replace( '"', '', $result['filename'] ) . '"' );
 		header( 'Content-Length: ' . filesize( $result['path'] ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- Stream the generated ZIP instead of buffering it in PHP memory.
 		readfile( $result['path'] );
-		@unlink( $result['path'] );
+		wp_delete_file( $result['path'] );
 		exit;
 	}
 
@@ -490,13 +499,17 @@ final class FTMZI_Admin {
 			);
 		}
 
+		$created = count( $import_result['created'] );
+		$failed  = count( $import_result['failed'] );
 		wp_send_json_success(
 			array(
-				'status'   => empty( $import_result['failed'] ) ? 'success' : 'partial',
+				'status'   => $failed ? ( $created ? 'partial' : 'failed' ) : 'success',
 				'file'     => $file_name,
-				'created'  => isset( $import_result['created'] ) ? count( $import_result['created'] ) : 0,
-				'failed'   => isset( $import_result['failed'] ) ? count( $import_result['failed'] ) : 0,
-				'warnings' => isset( $import_result['warnings'] ) ? count( $import_result['warnings'] ) : 0,
+				'created'  => $created,
+				'failed'   => $failed,
+				'warnings' => count( $import_result['warnings'] ),
+				'message'  => $failed ? $import_result['failed'][0]['message'] : '',
+				'edit_url' => 1 === $created ? esc_url_raw( (string) get_edit_post_link( $import_result['created'][0]['id'], 'raw' ), array( 'http', 'https' ) ) : '',
 			)
 		);
 	}
@@ -507,18 +520,20 @@ final class FTMZI_Admin {
 	 * @return array|WP_Error
 	 */
 	private function get_import_options() {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Both import handlers verify the nonce before reading these fields.
 		$post_type      = isset( $_POST['post_type'] ) ? sanitize_key( wp_unslash( $_POST['post_type'] ) ) : 'post';
 		$post_status    = isset( $_POST['post_status'] ) ? sanitize_key( wp_unslash( $_POST['post_status'] ) ) : 'draft';
 		$category_id    = isset( $_POST['category_id'] ) ? absint( $_POST['category_id'] ) : 0;
-		$post_date      = $this->sanitize_import_date( isset( $_POST['post_date'] ) ? wp_unslash( $_POST['post_date'] ) : '' );
+		$post_date      = $this->sanitize_import_date( isset( $_POST['post_date'] ) ? sanitize_text_field( wp_unslash( $_POST['post_date'] ) ) : '' );
 		$use_password   = isset( $_POST['use_post_password'] );
 		$post_password  = $use_password && isset( $_POST['post_password'] )
 			? substr( sanitize_text_field( wp_unslash( $_POST['post_password'] ) ), 0, 255 )
 			: '';
 		$is_private     = isset( $_POST['post_private'] );
 		$markdown_parser = isset( $_POST['markdown_parser'] )
-			? FTMZI_Markdown::sanitize_parser( wp_unslash( $_POST['markdown_parser'] ) )
+			? FTMZI_Markdown::sanitize_parser( sanitize_key( wp_unslash( $_POST['markdown_parser'] ) ) )
 			: FTMZI_Markdown::sanitize_parser( get_option( self::DEFAULT_PARSER_OPTION, FTMZI_Markdown::DEFAULT_PARSER ) );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
 		$post_object    = get_post_type_object( $post_type );
 
 		if ( ! $post_object || empty( $post_object->show_ui ) || ! current_user_can( $post_object->cap->edit_posts ) ) {
@@ -573,12 +588,14 @@ final class FTMZI_Admin {
 	 * @return array<int, array>
 	 */
 	private function get_import_uploads() {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Both import handlers verify the nonce before reading the uploaded file metadata.
 		if ( ! isset( $_FILES['markdown_zip'] ) || ! is_array( $_FILES['markdown_zip'] ) ) {
 			return array();
 		}
 
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- File metadata is validated by the importer before use.
 		$uploads = $_FILES['markdown_zip'];
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		if ( ! isset( $uploads['name'] ) || ! is_array( $uploads['name'] ) ) {
 			return array( $uploads );
@@ -608,12 +625,10 @@ final class FTMZI_Admin {
 	/**
 	 * Normalize an optional import date submitted by the admin form.
 	 *
-	 * @param mixed $value Submitted local date and time.
+	 * @param string $value Sanitized local date and time.
 	 * @return string|WP_Error
 	 */
 	private function sanitize_import_date( $value ) {
-		$value = sanitize_text_field( (string) $value );
-
 		if ( '' === $value ) {
 			return '';
 		}
@@ -641,12 +656,12 @@ final class FTMZI_Admin {
 
 		$default_status       = isset( $_POST['default_post_status'] ) ? sanitize_key( wp_unslash( $_POST['default_post_status'] ) ) : 'draft';
 		$default_parser       = isset( $_POST['default_markdown_parser'] )
-			? FTMZI_Markdown::sanitize_parser( wp_unslash( $_POST['default_markdown_parser'] ) )
+			? FTMZI_Markdown::sanitize_parser( sanitize_key( wp_unslash( $_POST['default_markdown_parser'] ) ) )
 			: FTMZI_Markdown::DEFAULT_PARSER;
 		$import_remote_images = isset( $_POST['import_remote_images'] ) ? 1 : 0;
 		$ignore_xmp_metadata  = isset( $_POST['ignore_xmp_metadata'] ) ? 1 : 0;
-		$asset_extensions     = isset( $_POST['allowed_asset_extensions'] )
-			? FTMZI_Importer::sanitize_asset_extensions( wp_unslash( $_POST['allowed_asset_extensions'] ) )
+		$asset_extensions     = isset( $_POST['allowed_asset_extensions'] ) && is_array( $_POST['allowed_asset_extensions'] )
+			? FTMZI_Importer::sanitize_asset_extensions( array_map( 'sanitize_key', wp_unslash( $_POST['allowed_asset_extensions'] ) ) )
 			: array();
 		$size_options         = array(
 			FTMZI_Importer::MAX_ARCHIVE_SIZE_OPTION   => 'max_archive_size_mb',
@@ -1111,7 +1126,7 @@ final class FTMZI_Admin {
 		wp_safe_redirect(
 			add_query_arg(
 				'imported',
-				'1',
+				wp_create_nonce( 'ftmzi_import_result' ),
 				admin_url( 'admin.php?page=' . self::PAGE_SLUG )
 			)
 		);
@@ -1152,11 +1167,15 @@ final class FTMZI_Admin {
 			$default_status = 'draft';
 		}
 
-		if ( isset( $_GET['imported'] ) ) {
+		if ( isset( $_GET['imported'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['imported'] ) ), 'ftmzi_import_result' ) ) {
 			$transient_key = 'ftmzi_result_' . get_current_user_id();
 			$result        = get_transient( $transient_key );
 			delete_transient( $transient_key );
 		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Display-only notice flag.
+		$settings_updated = isset( $_GET['settings-updated'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Display-only notice flag.
+		$logs_cleared = isset( $_GET['logs-cleared'] );
 
 		$post_types = get_post_types(
 			array(
@@ -1176,13 +1195,13 @@ final class FTMZI_Admin {
 
 			<?php $this->render_result( $result ); ?>
 
-			<?php if ( isset( $_GET['settings-updated'] ) ) : ?>
+			<?php if ( $settings_updated ) : ?>
 				<div class="notice notice-success is-dismissible inline">
 					<p><?php esc_html_e( 'Import settings saved.', 'fangtao-md-io' ); ?></p>
 				</div>
 			<?php endif; ?>
 
-			<?php if ( isset( $_GET['logs-cleared'] ) ) : ?>
+			<?php if ( $logs_cleared ) : ?>
 				<div class="notice notice-success is-dismissible inline">
 					<p><?php esc_html_e( 'Import statistics and logs have been cleared.', 'fangtao-md-io' ); ?></p>
 				</div>
@@ -1347,6 +1366,7 @@ final class FTMZI_Admin {
 					</div>
 
 					<?php submit_button( __( 'Upload and Import', 'fangtao-md-io' ), 'primary', 'submit', false ); ?>
+					<div class="ftmzi-import-feedback" data-ftmzi-import-feedback role="status"></div>
 				</form>
 
 					<aside class="ftmzi-import-sidebar">
@@ -1394,9 +1414,9 @@ final class FTMZI_Admin {
 							</div>
 						</section>
 
-						<section class="ftmzi-import-queue" data-ftmzi-import-queue aria-live="polite">
+						<section class="ftmzi-import-queue" data-ftmzi-import-queue>
 							<div class="ftmzi-import-queue__heading">
-								<h2><?php esc_html_e( 'Batch import tasks', 'fangtao-md-io' ); ?></h2>
+								<h2><?php esc_html_e( 'Import tasks', 'fangtao-md-io' ); ?></h2>
 								<span data-ftmzi-import-count>0 / 0</span>
 							</div>
 							<p class="description" data-ftmzi-import-summary><?php esc_html_e( 'Waiting to start import.', 'fangtao-md-io' ); ?></p>
@@ -1696,10 +1716,12 @@ final class FTMZI_Admin {
 							<strong><?php echo esc_html( $post_type->labels->name ); ?></strong>
 							<span>
 								<?php
-								printf(
-									/* translators: %d: published content count. */
-									esc_html__( '%d published', 'fangtao-md-io' ),
-									$count
+								echo esc_html(
+									sprintf(
+										/* translators: %d: published content count. */
+										__( '%d published', 'fangtao-md-io' ),
+										$count
+									)
 								);
 								?>
 							</span>

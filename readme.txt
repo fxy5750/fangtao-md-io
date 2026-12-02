@@ -2,8 +2,8 @@
 Contributors: fxy5750
 Tags: markdown, import, export, migration, media
 Requires at least: 6.0
-Tested up to: 7.0
-Stable tag: 1.9.20
+Tested up to: 7.2
+Stable tag: 1.9.21
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -122,6 +122,13 @@ When a detected OSS integration is enabled but has incomplete bucket and credent
 No. Every Markdown document creates a new WordPress content item.
 
 == Changelog ==
+
+= 1.9.21 =
+
+* Show live task progress and completion feedback for single-file and batch imports.
+* Block repeated submissions while the current import is running.
+* Tested compatibility with WordPress 7.2 RC4.
+* Improve admin input handling, translation comments, and temporary file cleanup.
 
 = 1.9.20 =
 

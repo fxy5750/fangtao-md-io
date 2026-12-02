@@ -304,7 +304,9 @@ final class FTMZI_Importer {
 			return new WP_Error(
 				'ftmzi_upload_size',
 				'zip' === $extension
+					/* translators: %s: maximum ZIP file size. */
 					? sprintf( __( 'ZIP files cannot exceed %s.', 'fangtao-md-io' ), size_format( $size_limit ) )
+					/* translators: %s: maximum Markdown file size. */
 					: sprintf( __( 'Markdown files cannot exceed %s.', 'fangtao-md-io' ), size_format( $size_limit ) )
 			);
 		}
@@ -351,6 +353,7 @@ final class FTMZI_Importer {
 
 			return new WP_Error(
 				'ftmzi_archive_entries',
+				/* translators: %d: maximum ZIP entry count. */
 				sprintf( __( 'The ZIP cannot contain more than %d files.', 'fangtao-md-io' ), $limits['archive_entries'] )
 			);
 		}
@@ -425,6 +428,7 @@ final class FTMZI_Importer {
 
 				return new WP_Error(
 					'ftmzi_extracted_size',
+					/* translators: %s: maximum combined extracted size. */
 					sprintf( __( 'The total extracted ZIP content cannot exceed %s.', 'fangtao-md-io' ), size_format( $limits['extracted_size'] ) )
 				);
 			}
@@ -440,6 +444,7 @@ final class FTMZI_Importer {
 				);
 			}
 
+			// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- WP_Filesystem does not expose streams for extraction with a byte limit.
 			$source_stream      = $zip->getStream( $stat['name'] );
 			$destination_stream = fopen( $destination, 'wb' );
 
@@ -466,9 +471,10 @@ final class FTMZI_Importer {
 			$copied_size = stream_copy_to_stream( $source_stream, $destination_stream, $size_limit + 1 );
 			fclose( $source_stream );
 			fclose( $destination_stream );
+			// phpcs:enable WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 
 			if ( false === $copied_size || $copied_size > $size_limit ) {
-				@unlink( $destination );
+				wp_delete_file( $destination );
 				$zip->close();
 
 				return new WP_Error(
@@ -484,11 +490,12 @@ final class FTMZI_Importer {
 			$actual_total += $copied_size;
 
 			if ( $actual_total > $limits['extracted_size'] ) {
-				@unlink( $destination );
+				wp_delete_file( $destination );
 				$zip->close();
 
 				return new WP_Error(
 					'ftmzi_extracted_size',
+					/* translators: %s: maximum combined extracted size. */
 					sprintf( __( 'The total extracted ZIP content cannot exceed %s.', 'fangtao-md-io' ), size_format( $limits['extracted_size'] ) )
 				);
 			}
@@ -545,6 +552,7 @@ final class FTMZI_Importer {
 		if ( count( $entries ) > $limits['archive_entries'] ) {
 			return new WP_Error(
 				'ftmzi_archive_entries',
+				/* translators: %d: maximum ZIP entry count. */
 				sprintf( __( 'The ZIP cannot contain more than %d files.', 'fangtao-md-io' ), $limits['archive_entries'] )
 			);
 		}
@@ -612,6 +620,7 @@ final class FTMZI_Importer {
 			if ( $total_size > $limits['extracted_size'] ) {
 				return new WP_Error(
 					'ftmzi_extracted_size',
+					/* translators: %s: maximum combined extracted size. */
 					sprintf( __( 'The total extracted ZIP content cannot exceed %s.', 'fangtao-md-io' ), size_format( $limits['extracted_size'] ) )
 				);
 			}
@@ -687,6 +696,7 @@ final class FTMZI_Importer {
 			if ( $actual_total > $limits['extracted_size'] ) {
 				return new WP_Error(
 					'ftmzi_extracted_size',
+					/* translators: %s: maximum combined extracted size. */
 					sprintf( __( 'The total extracted ZIP content cannot exceed %s.', 'fangtao-md-io' ), size_format( $limits['extracted_size'] ) )
 				);
 			}
@@ -1150,7 +1160,7 @@ final class FTMZI_Importer {
 		$xmp_result = $this->maybe_strip_jpeg_xmp_metadata( $temp_file );
 
 		if ( is_wp_error( $xmp_result ) ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return $xmp_result;
 		}
 
@@ -1169,7 +1179,7 @@ final class FTMZI_Importer {
 				$attachment_ready = $this->ensure_attachment_ready( $attachment_id );
 			}
 		} catch ( Throwable $exception ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 
 			return new WP_Error(
 				'ftmzi_media_import',
@@ -1187,7 +1197,7 @@ final class FTMZI_Importer {
 		}
 
 		if ( is_wp_error( $attachment_id ) ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return $attachment_id;
 		}
 
@@ -1266,7 +1276,7 @@ final class FTMZI_Importer {
 					__( 'HTTP status code %d', 'fangtao-md-io' ),
 					wp_remote_retrieve_response_code( $response )
 				);
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 
 			return new WP_Error(
 				'ftmzi_remote_image_download',
@@ -1282,9 +1292,10 @@ final class FTMZI_Importer {
 		$remote_size = filesize( $temp_file );
 
 		if ( false === $remote_size || $remote_size > $limits['asset_size'] ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return new WP_Error(
 				'ftmzi_remote_image_size',
+				/* translators: %s: maximum size of a downloaded image. */
 				sprintf( __( 'The remote image exceeds the %s limit.', 'fangtao-md-io' ), size_format( $limits['asset_size'] ) )
 			);
 		}
@@ -1299,12 +1310,12 @@ final class FTMZI_Importer {
 		);
 
 		if ( ! isset( $extensions[ $mime ] ) ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return new WP_Error( 'ftmzi_remote_image_type', __( 'The remote file is not a supported image format.', 'fangtao-md-io' ) );
 		}
 
 		if ( ! in_array( $extensions[ $mime ], self::get_allowed_asset_extensions(), true ) ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return new WP_Error( 'ftmzi_remote_image_extension', __( 'The remote image format is not enabled in Import Settings.', 'fangtao-md-io' ) );
 		}
 
@@ -1315,7 +1326,7 @@ final class FTMZI_Importer {
 		$xmp_result = $this->maybe_strip_jpeg_xmp_metadata( $temp_file );
 
 		if ( is_wp_error( $xmp_result ) ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return $xmp_result;
 		}
 
@@ -1334,7 +1345,7 @@ final class FTMZI_Importer {
 				$attachment_ready = $this->ensure_attachment_ready( $attachment_id );
 			}
 		} catch ( Throwable $exception ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return new WP_Error( 'ftmzi_remote_image_import', $exception->getMessage() );
 		} finally {
 			if ( $restore_oss_filter ) {
@@ -1343,7 +1354,7 @@ final class FTMZI_Importer {
 		}
 
 		if ( is_wp_error( $attachment_id ) ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return $attachment_id;
 		}
 
@@ -1383,6 +1394,7 @@ final class FTMZI_Importer {
 			return true;
 		}
 
+		// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.WP.AlternativeFunctions.file_system_operations_fclose, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Stream JPEG segments without retaining the full temporary image in memory.
 		$input = @fopen( $file_path, 'rb' );
 
 		if ( ! $input ) {
@@ -1402,7 +1414,7 @@ final class FTMZI_Importer {
 		if ( ! $output ) {
 			fclose( $input );
 			if ( $output_path ) {
-				@unlink( $output_path );
+				wp_delete_file( $output_path );
 			}
 			return new WP_Error( 'ftmzi_xmp_temp', __( 'Could not create a temporary JPEG file while removing XMP metadata.', 'fangtao-md-io' ) );
 		}
@@ -1480,18 +1492,19 @@ final class FTMZI_Importer {
 
 		fclose( $input );
 		fclose( $output );
+		// phpcs:enable WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.WP.AlternativeFunctions.file_system_operations_fclose, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
 
 		if ( $error ) {
-			@unlink( $output_path );
+			wp_delete_file( $output_path );
 			return $error;
 		}
 
 		if ( $removed && ! @copy( $output_path, $file_path ) ) {
-			@unlink( $output_path );
+			wp_delete_file( $output_path );
 			return new WP_Error( 'ftmzi_xmp_write', __( 'Could not update the temporary JPEG file after removing XMP metadata.', 'fangtao-md-io' ) );
 		}
 
-		@unlink( $output_path );
+		wp_delete_file( $output_path );
 		return true;
 	}
 
@@ -1506,6 +1519,7 @@ final class FTMZI_Importer {
 		$data = '';
 
 		while ( strlen( $data ) < $length && ! feof( $stream ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Read only the requested bytes from an open JPEG stream.
 			$chunk = fread( $stream, $length - strlen( $data ) );
 
 			if ( false === $chunk || '' === $chunk ) {
@@ -1769,23 +1783,26 @@ final class FTMZI_Importer {
 	 * @return void
 	 */
 	private function remove_directory( $directory ) {
-		if ( ! is_dir( $directory ) || 0 !== strpos( basename( $directory ), 'ftmzi-' ) ) {
+		if ( ! is_dir( $directory ) || is_link( $directory ) || 0 !== strpos( basename( $directory ), 'ftmzi-' ) ) {
 			return;
 		}
 
-		$iterator = new RecursiveIteratorIterator(
+		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+		$filesystem = new WP_Filesystem_Direct( null );
+		$iterator   = new RecursiveIteratorIterator(
 			new RecursiveDirectoryIterator( $directory, FilesystemIterator::SKIP_DOTS ),
 			RecursiveIteratorIterator::CHILD_FIRST
 		);
 
 		foreach ( $iterator as $item ) {
-			if ( $item->isDir() ) {
-				@rmdir( $item->getPathname() );
+			if ( $item->isDir() && ! $item->isLink() ) {
+				$filesystem->rmdir( $item->getPathname() );
 			} else {
-				@unlink( $item->getPathname() );
+				wp_delete_file( $item->getPathname() );
 			}
 		}
 
-		@rmdir( $directory );
+		$filesystem->rmdir( $directory );
 	}
 }

@@ -470,6 +470,7 @@ html[data-arco-theme="dark"] .ftmzi-wrap {
 
 .ftmzi-import-queue__list {
 	display: grid;
+	align-content: start;
 	gap: 8px;
 	min-height: 132px;
 	margin: 16px 0 0;
@@ -519,6 +520,18 @@ html[data-arco-theme="dark"] .ftmzi-wrap {
 	font-size: 12px;
 	line-height: 1.45;
 	text-align: right;
+}
+
+.ftmzi-import-queue__item:is(.is-partial, .is-skipped, .is-failed) .ftmzi-import-queue__status {
+	grid-column: 1 / -1;
+	overflow-wrap: anywhere;
+	text-align: left;
+}
+
+.ftmzi-wrap .ftmzi-import-feedback.notice {
+	margin: 12px 0 0;
+	border-radius: 6px;
+	overflow-wrap: anywhere;
 }
 
 .ftmzi-import-queue__progress {

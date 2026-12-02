@@ -9,7 +9,7 @@ Fangtao MD IO is a WordPress plugin for moving content between Markdown files an
 
 - Supported Markdown file extensions (case-insensitive): .md, .markdown, .mdown, .mkdn, .mkd, .mdwn, .mdtxt, .mdtext, .文本, and .txt.
 - Import ZIP archives containing multiple Markdown documents.
-- Queue multiple selected files in the browser and import them one at a time to avoid a single oversized upload request.
+- Import selected files one at a time and show progress and results for each file, even when only one file is selected.
 - Select which safe image, video, audio, and PDF extensions may be imported from ZIP packages.
 - Upload referenced local assets to the WordPress Media Library and replace their relative paths with attachment URLs.
 - Use the first imported local image as the featured image when no featured image is specified.
@@ -38,6 +38,8 @@ Fangtao MD IO is a WordPress plugin for moving content between Markdown files an
 - PHP DOM extension for HTML-to-Markdown export
 - Native PHP mbstring is recommended for performance; a bundled compatibility layer is used when it is unavailable
 - A writable WordPress uploads directory
+
+Version 1.9.21 was tested on WordPress 7.2 RC4 with PHP 8.3 and 8.6. The minimum requirements above are unchanged.
 
 Import limits follow the effective PHP and WordPress upload limit by default. Administrators can set lower or higher plugin limits, but PHP and the web server can still reject a request before WordPress receives it.
 
@@ -70,6 +72,8 @@ Open **Markdown > Markdown Import**.
 4. Choose **Draft** or **Publish immediately**. Leave the date empty to use each Markdown file's ZIP modification time, or set an exact manual publication date and time. You can also choose private visibility or an access password.
 5. Choose a Markdown parser.
 6. Click **Upload and Import**.
+
+The **Import tasks** list shows progress and a result for each file. The form cannot be submitted again while the import is running. If one selected file creates exactly one content item, the completion notice includes a link to edit it.
 
 Each Markdown file creates one WordPress content item. The import screen supports standard posts, pages, and public custom post types that the current user can edit.
 
@@ -269,6 +273,13 @@ Remote image URLs are preserved by default. An administrator can enable **Automa
 No. Each imported Markdown document creates a new content item.
 
 ## Changelog
+
+### 1.9.21
+
+- Added live progress and completion feedback for single-file and batch imports.
+- Prevented repeated submissions while an import is running.
+- Verified Markdown and ZIP import and export on WordPress 7.2 RC4 with PHP 8.3 and 8.6.
+- Improved admin input validation, output escaping, translator comments, and temporary file cleanup.
 
 ### 1.9.20
 

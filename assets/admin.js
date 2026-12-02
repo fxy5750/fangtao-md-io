@@ -237,6 +237,7 @@
 		const queueList = document.querySelector( '[data-ftmzi-import-list]' );
 		const queueSummary = document.querySelector( '[data-ftmzi-import-summary]' );
 		const queueCount = document.querySelector( '[data-ftmzi-import-count]' );
+		const importFeedback = importForm.querySelector( '[data-ftmzi-import-feedback]' );
 		const dashboardChart = document.querySelector( '[data-ftmzi-import-dashboard-chart]' );
 		const totalMetric = document.querySelector( '[data-ftmzi-import-total]' );
 		const successMetric = document.querySelector( '[data-ftmzi-import-success]' );
@@ -248,6 +249,7 @@
 		const dashboardLegends = document.querySelectorAll( '[data-ftmzi-import-legend]' );
 		const resetButton = document.querySelector( '[data-ftmzi-import-reset]' );
 		const submitButton = importForm.querySelector( 'input[type="submit"], button[type="submit"]' );
+		let importing = false;
 		const strings = window.ftmziAdmin.strings || {};
 		const persistedStats = window.ftmziAdmin.importStats || {};
 		const importStats = {
@@ -281,6 +283,25 @@
 			if ( queueCount ) {
 				queueCount.textContent = completed + ' / ' + total;
 			}
+		};
+
+		const setImportFeedback = function ( state, message, editUrl ) {
+			if ( ! importFeedback ) {
+				return;
+			}
+
+			const text = document.createElement( 'p' );
+			text.textContent = message;
+			if ( editUrl ) {
+				const link = document.createElement( 'a' );
+				link.href = editUrl;
+				link.textContent = strings.editImported;
+				text.append( ' ', link );
+			}
+
+			importFeedback.className = 'ftmzi-import-feedback notice inline notice-' + state;
+			importFeedback.textContent = '';
+			importFeedback.appendChild( text );
 		};
 
 		const updateDashboard = function () {
@@ -331,6 +352,7 @@
 			status.className = 'ftmzi-import-queue__status';
 			progress.className = 'ftmzi-import-queue__progress';
 			name.textContent = file.name;
+			name.title = file.name;
 			status.textContent = strings.pending || '...';
 			progress.appendChild( progressValue );
 			item.appendChild( name );
@@ -384,14 +406,15 @@
 				method: 'POST',
 				credentials: 'same-origin',
 				body: formData,
-			} );
-			const payload = await response.json();
+			} ).catch( () => null );
+			const payload = response ? await response.json().catch( () => null ) : null;
+			const data = payload && payload.data;
 
-			if ( ! response.ok || ! payload.success ) {
-				throw new Error( payload && payload.data && payload.data.message ? payload.data.message : strings.networkFailed );
+			if ( ! response || ! response.ok || ! payload || ! payload.success || ! data || ! [ 'success', 'partial', 'failed', 'skipped' ].includes( data.status ) ) {
+				throw new Error( data && data.message ? data.message : strings.networkFailed );
 			}
 
-			return payload.data;
+			return data;
 		};
 
 		if ( resetButton ) {
@@ -455,20 +478,19 @@
 		updateDashboard();
 
 		importForm.addEventListener( 'submit', async function ( event ) {
-			const files = fileInput && fileInput.files ? Array.prototype.slice.call( fileInput.files ) : [];
+			if ( importing ) {
+				event.preventDefault();
+				return;
+			}
 
-			if ( files.length < 2 ) {
+			const files = fileInput && fileInput.files ? Array.prototype.slice.call( fileInput.files ) : [];
+			if ( ! files.length || ! queue || ! queueList || ! window.ftmziAdmin.ajaxUrl || typeof window.fetch !== 'function' ) {
 				return;
 			}
 
 			event.preventDefault();
-
-			if ( ! queue || ! queueList ) {
-				return;
-			}
-
-			resetQueueState();
 			const baseFormData = new FormData( importForm );
+			importing = true;
 			setFormDisabled( true );
 			if ( resetButton ) {
 				resetButton.disabled = true;
@@ -481,71 +503,80 @@
 				}
 			}
 
-			const items = files.map( addQueueItem );
-			const result = {
-				created: 0,
-				failed: 0,
-				skipped: 0,
-			};
+			try {
+				resetQueueState();
+				setImportFeedback( 'info', strings.buttonLoading );
+				const items = files.map( addQueueItem );
+				const result = { created: 0, failed: 0, skipped: 0, warnings: 0 };
+				let detail = '';
+				let editUrl = '';
 
-			setQueueCount( 0, files.length );
-			setQueueSummary( formatString( strings.preparing, [ files.length ] ) );
+				setQueueCount( 0, files.length );
+				setQueueSummary( formatString( strings.preparing, [ files.length ] ) );
 
-			for ( let index = 0; index < files.length; index++ ) {
-				const file = files[ index ];
-				const queueItem = items[ index ];
+				for ( let index = 0; index < files.length; index++ ) {
+					const file = files[ index ];
+					const queueItem = items[ index ];
 
-				updateQueueItem( queueItem, 'processing', strings.processing || formatString( strings.importing, [ file.name ] ), 15 );
-				setQueueSummary( formatString( strings.importing, [ file.name ] ) );
+					updateQueueItem( queueItem, 'processing', strings.processing || formatString( strings.importing, [ file.name ] ), 15 );
+					setQueueSummary( formatString( strings.importing, [ file.name ] ) );
 
-				try {
-					const data = await importQueuedFile( file, baseFormData );
+					let data;
+					try {
+						data = await importQueuedFile( file, baseFormData );
+					} catch ( error ) {
+						data = { status: 'failed', message: error.message };
+					}
 
+					const created = Number( data.created || 0 );
+					const failed = Number( data.failed || ( 'failed' === data.status ? 1 : 0 ) );
+					result.created += created;
+					result.failed += failed ? 1 : 0;
+					result.warnings += Number( data.warnings || 0 );
+					importStats.success += created;
+					importStats.failed += failed;
+
+					let message;
 					if ( 'skipped' === data.status ) {
 						result.skipped++;
 						importStats.invalid++;
-						updateQueueItem( queueItem, 'skipped', strings.skipped, 100 );
+						message = strings.skipped;
 					} else if ( 'failed' === data.status ) {
-						result.failed++;
-						importStats.failed++;
-						updateQueueItem( queueItem, 'failed', formatString( strings.failed, [ data.message || strings.networkFailed ] ), 100 );
+						message = formatString( strings.failed, [ data.message || strings.networkFailed ] );
+					} else if ( 'partial' === data.status ) {
+						message = formatString( strings.partial, [ created, failed ] );
 					} else {
-						result.created += Number( data.created || 0 );
-						importStats.success += Number( data.created || 0 );
-
-						if ( 'partial' === data.status ) {
-							result.failed++;
-							importStats.failed += Number( data.failed || 1 );
-							updateQueueItem( queueItem, 'partial', formatString( strings.partial, [ data.created || 0, data.failed || 0 ] ), 100 );
-						} else {
-							updateQueueItem( queueItem, 'success', formatString( strings.success, [ data.created || 0 ] ), 100 );
-						}
+						message = formatString( strings.success, [ created ] );
 					}
-				} catch ( error ) {
-					result.failed++;
-					importStats.failed++;
-					updateQueueItem( queueItem, 'failed', formatString( strings.failed, [ error.message || strings.networkFailed ] ), 100 );
+					if ( files.length === 1 ) {
+						editUrl = data.edit_url || '';
+						detail = created ? data.message || '' : message;
+					}
+					updateQueueItem( queueItem, data.status, message, 100 );
+					updateDashboard();
+					setQueueCount( index + 1, files.length );
 				}
 
-				updateDashboard();
-				setQueueCount( index + 1, files.length );
-			}
-
-			setQueueSummary( formatString( strings.completed, [ result.created, result.failed, result.skipped ] ) );
-			if ( fileInput ) {
+				const summary = formatString( strings.completed, [ result.created, result.failed, result.skipped ] );
+				const warnings = result.warnings ? formatString( strings.warnings, [ result.warnings ] ) : '';
+				const state = result.failed && ! result.created ? 'error' : ( result.failed || result.skipped || result.warnings ? 'warning' : 'success' );
+				setQueueSummary( summary );
+				setImportFeedback( state, [ summary, detail, warnings ].filter( Boolean ).join( ' ' ), editUrl );
+			} finally {
 				fileInput.value = '';
 				updateFileClearButton();
-			}
-			setFormDisabled( false );
-			if ( resetButton ) {
-				resetButton.disabled = false;
-			}
-
-			if ( submitButton ) {
-				submitButton.value = strings.buttonDefault || submitButton.value;
-				if ( 'BUTTON' === submitButton.tagName ) {
-					submitButton.textContent = strings.buttonDefault || submitButton.textContent;
+				setFormDisabled( false );
+				if ( resetButton ) {
+					resetButton.disabled = false;
 				}
+
+				if ( submitButton ) {
+					submitButton.value = strings.buttonDefault || submitButton.value;
+					if ( 'BUTTON' === submitButton.tagName ) {
+						submitButton.textContent = strings.buttonDefault || submitButton.textContent;
+					}
+				}
+				importing = false;
 			}
 		} );
 	}

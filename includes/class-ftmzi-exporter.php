@@ -107,7 +107,7 @@ final class FTMZI_Exporter {
 		$opened = $this->open_archive( $temp_file );
 
 		if ( is_wp_error( $opened ) ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 			return $opened;
 		}
 
@@ -119,13 +119,13 @@ final class FTMZI_Exporter {
 
 			if ( is_wp_error( $result ) ) {
 				$this->discard_archive();
-				@unlink( $temp_file );
+				wp_delete_file( $temp_file );
 				return $result;
 			}
 		}
 
 		if ( ! $this->close_archive() ) {
-			@unlink( $temp_file );
+			wp_delete_file( $temp_file );
 
 			return new WP_Error(
 				'ftmzi_export_close',
@@ -177,7 +177,7 @@ final class FTMZI_Exporter {
 
 		require_once ABSPATH . 'wp-admin/includes/class-pclzip.php';
 
-		@unlink( $temp_file );
+		wp_delete_file( $temp_file );
 		$this->zip            = new PclZip( $temp_file );
 		$this->archive_engine = 'pclzip';
 
