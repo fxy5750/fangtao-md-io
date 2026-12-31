@@ -173,7 +173,7 @@ final class FTMZI_Admin {
 					'failed'        => __( 'Import failed: %s', 'fangtao-md-io' ),
 					'networkFailed' => __( 'Could not confirm the import result. Refresh and check the import log before retrying.', 'fangtao-md-io' ),
 					/* translators: 1: imported content count, 2: failed file count, 3: skipped file count. */
-					'completed'     => __( 'Import complete: %1$d created, %2$d files failed, %3$d files skipped.', 'fangtao-md-io' ),
+					'completed'     => __( 'Import complete: %1$d processed, %2$d files failed, %3$d files skipped.', 'fangtao-md-io' ),
 					/* translators: %d: number of import warnings. */
 					'warnings'      => __( 'Warnings: %d.', 'fangtao-md-io' ),
 					'editImported'  => __( 'Edit imported content', 'fangtao-md-io' ),
@@ -414,7 +414,7 @@ final class FTMZI_Admin {
 		foreach ( $uploads as $upload ) {
 			$started_at    = microtime( true );
 			$file_name     = sanitize_file_name( wp_basename( (string) $upload['name'] ) );
-			$import_result = $importer->import( $upload, $options['post_type'], $options['post_status'], $options['category_id'], $import_remote_images, $options['markdown_parser'], $options['post_date'], $options['post_password'] );
+			$import_result = $importer->import( $upload, $options['post_type'], $options['post_status'], $options['category_id'], $import_remote_images, $options['markdown_parser'], $options['post_date'], $options['post_password'], $options['incremental'] );
 			$this->record_import_log(
 				$file_name,
 				$import_result,
@@ -481,7 +481,8 @@ final class FTMZI_Admin {
 			$import_remote_images,
 			$options['markdown_parser'],
 			$options['post_date'],
-			$options['post_password']
+			$options['post_password'],
+			$options['incremental']
 		);
 		$this->record_import_log(
 			$file_name,
@@ -501,6 +502,18 @@ final class FTMZI_Admin {
 
 		$created = count( $import_result['created'] );
 		$failed  = count( $import_result['failed'] );
+		$summary = '';
+		if ( $options['incremental'] && $created ) {
+			$counts  = array_count_values( wp_list_pluck( $import_result['created'], 'operation' ) );
+			$summary = sprintf(
+				/* translators: 1: created count, 2: updated count, 3: repaired count, 4: unchanged count. */
+				__( 'Created: %1$d. Updated: %2$d. Images repaired: %3$d. Unchanged: %4$d.', 'fangtao-md-io' ),
+				$counts['created'] ?? 0,
+				$counts['updated'] ?? 0,
+				$counts['repaired'] ?? 0,
+				$counts['unchanged'] ?? 0
+			);
+		}
 		wp_send_json_success(
 			array(
 				'status'   => $failed ? ( $created ? 'partial' : 'failed' ) : 'success',
@@ -508,7 +521,8 @@ final class FTMZI_Admin {
 				'created'  => $created,
 				'failed'   => $failed,
 				'warnings' => count( $import_result['warnings'] ),
-				'message'  => $failed ? $import_result['failed'][0]['message'] : '',
+				'message'  => $failed ? $import_result['failed'][0]['message'] : ( $import_result['warnings'][0] ?? '' ),
+				'summary'  => $summary,
 				'edit_url' => 1 === $created ? esc_url_raw( (string) get_edit_post_link( $import_result['created'][0]['id'], 'raw' ), array( 'http', 'https' ) ) : '',
 			)
 		);
@@ -530,6 +544,7 @@ final class FTMZI_Admin {
 			? substr( sanitize_text_field( wp_unslash( $_POST['post_password'] ) ), 0, 255 )
 			: '';
 		$is_private     = isset( $_POST['post_private'] );
+		$incremental   = isset( $_POST['incremental'] ) && '1' === sanitize_key( wp_unslash( $_POST['incremental'] ) );
 		$markdown_parser = isset( $_POST['markdown_parser'] )
 			? FTMZI_Markdown::sanitize_parser( sanitize_key( wp_unslash( $_POST['markdown_parser'] ) ) )
 			: FTMZI_Markdown::sanitize_parser( get_option( self::DEFAULT_PARSER_OPTION, FTMZI_Markdown::DEFAULT_PARSER ) );
@@ -579,6 +594,7 @@ final class FTMZI_Admin {
 			'post_date'       => $post_date,
 			'post_password'   => $post_password,
 			'markdown_parser' => $markdown_parser,
+			'incremental'     => $incremental,
 		);
 	}
 
@@ -1188,7 +1204,7 @@ final class FTMZI_Admin {
 			<div class="ftmzi-page-hero">
 			<h1><?php esc_html_e( 'Markdown Import', 'fangtao-md-io' ); ?></h1>
 			<p class="ftmzi-intro">
-				<?php esc_html_e( 'Upload multiple Markdown files or ZIP archives at once. Each Markdown file creates one content item; ZIP archives without Markdown are skipped.', 'fangtao-md-io' ); ?>
+				<?php esc_html_e( 'Upload multiple Markdown files or ZIP archives at once. ZIP archives without Markdown are skipped.', 'fangtao-md-io' ); ?>
 			</p>
 
 			</div>
@@ -1365,6 +1381,14 @@ final class FTMZI_Admin {
 						</div>
 					</div>
 
+					<?php if ( class_exists( 'WP_HTML_Tag_Processor' ) ) : ?>
+						<div class="ftmzi-field">
+							<label class="ftmzi-option-label" for="ftmzi-incremental">
+								<input id="ftmzi-incremental" name="incremental" type="checkbox" value="1">
+								<?php esc_html_e( 'Update matching posts and repair missing images', 'fangtao-md-io' ); ?>
+							</label>
+						</div>
+					<?php endif; ?>
 					<?php submit_button( __( 'Upload and Import', 'fangtao-md-io' ), 'primary', 'submit', false ); ?>
 					<div class="ftmzi-import-feedback" data-ftmzi-import-feedback role="status"></div>
 				</form>
@@ -1797,6 +1821,11 @@ images/
 		$created = isset( $result['created'] ) ? $result['created'] : array();
 		$failed  = isset( $result['failed'] ) ? $result['failed'] : array();
 		$skipped = isset( $result['skipped'] ) ? $result['skipped'] : array();
+		$labels  = array(
+			'updated'   => __( 'Updated', 'fangtao-md-io' ),
+			'repaired'  => __( 'Images repaired', 'fangtao-md-io' ),
+			'unchanged' => __( 'Unchanged', 'fangtao-md-io' ),
+		);
 		?>
 		<div class="notice <?php echo empty( $failed ) && empty( $skipped ) ? 'notice-success' : 'notice-warning'; ?> inline ftmzi-result">
 			<p>
@@ -1821,6 +1850,9 @@ images/
 								<?php echo esc_html( $post['title'] ); ?>
 							</a>
 							<span><?php echo esc_html( $post['file'] ); ?></span>
+							<?php if ( isset( $labels[ $post['operation'] ?? '' ] ) ) : ?>
+								<span><?php echo esc_html( $labels[ $post['operation'] ] ); ?></span>
+							<?php endif; ?>
 						</li>
 					<?php endforeach; ?>
 				</ul>

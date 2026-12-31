@@ -320,6 +320,7 @@ final class FTMZI_Exporter {
 			'permalink: ' . $this->front_matter_value( get_permalink( $post ) ),
 			'excerpt: ' . $this->front_matter_value( $post->post_excerpt ),
 			'date: ' . $this->front_matter_value( mysql2date( DATE_ATOM, $post->post_date_gmt ?: $post->post_date, false ) ),
+			'modified: ' . $this->front_matter_value( get_post_modified_time( DATE_ATOM, false, $post ) ),
 			'post_type: ' . $this->front_matter_value( $post->post_type ),
 			'status: ' . $this->front_matter_value( $post->post_status ),
 		);

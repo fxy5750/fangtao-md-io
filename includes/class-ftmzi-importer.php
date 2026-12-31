@@ -21,6 +21,7 @@ final class FTMZI_Importer {
 	const MAX_ASSET_SIZE_OPTION            = 'ftmzi_max_asset_size_mb';
 	const MAX_ARCHIVE_ENTRIES_OPTION       = 'ftmzi_max_archive_entries';
 	const IGNORE_XMP_METADATA_OPTION       = 'ftmzi_ignore_xmp_metadata';
+	private const IMPORT_STATE_META        = '_ftmzi_import_state';
 
 	/**
 	 * Markdown helper.
@@ -35,6 +36,10 @@ final class FTMZI_Importer {
 	 * @var array<string, array{id: int, url: string}>
 	 */
 	private $media_cache = array();
+	private $document_assets = array();
+	private $previous_assets = array();
+	private $legacy_assets = array();
+	private $missing_images = array();
 
 	/**
 	 * Constructor.
@@ -157,10 +162,17 @@ final class FTMZI_Importer {
 	 * @param string $markdown_parser Markdown parser key.
 	 * @param string $post_date Optional site-local post date.
 	 * @param string $post_password Optional post password.
+	 * @param bool   $incremental Update matched imports instead of creating duplicates.
 	 * @return array|WP_Error
 	 */
-	public function import( $upload, $post_type, $post_status, $category_id = 0, $import_remote_images = false, $markdown_parser = FTMZI_Markdown::DEFAULT_PARSER, $post_date = '', $post_password = '' ) {
+	public function import( $upload, $post_type, $post_status, $category_id = 0, $import_remote_images = false, $markdown_parser = FTMZI_Markdown::DEFAULT_PARSER, $post_date = '', $post_password = '', $incremental = false ) {
 		$this->media_cache = array();
+		$this->missing_images = array();
+
+		if ( $incremental && ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+			return new WP_Error( 'ftmzi_incremental_wordpress_version', __( 'Incremental import requires WordPress 6.2 or later.', 'fangtao-md-io' ) );
+		}
+
 		$extension         = $this->validate_upload( $upload );
 		$markdown_parser   = FTMZI_Markdown::sanitize_parser( $markdown_parser );
 
@@ -178,7 +190,7 @@ final class FTMZI_Importer {
 				'dates'    => array(),
 			);
 
-			return $this->import_documents( $archive, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password );
+			return $this->import_documents( $archive, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password, $incremental );
 		}
 
 		$temp_dir = trailingslashit( get_temp_dir() ) . 'ftmzi-' . wp_generate_uuid4();
@@ -197,7 +209,7 @@ final class FTMZI_Importer {
 				return $archive;
 			}
 
-			return $this->import_documents( $archive, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password );
+			return $this->import_documents( $archive, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password, $incremental );
 		} finally {
 			$this->remove_directory( $temp_dir );
 		}
@@ -214,9 +226,10 @@ final class FTMZI_Importer {
 	 * @param string $markdown_parser Markdown parser key.
 	 * @param string $post_date Optional site-local post date.
 	 * @param string $post_password Optional post password.
+	 * @param bool   $incremental Update matched imports instead of creating duplicates.
 	 * @return array
 	 */
-	private function import_documents( $archive, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password ) {
+	private function import_documents( $archive, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password, $incremental ) {
 		$results = array(
 			'created'  => array(),
 			'failed'   => array(),
@@ -236,7 +249,8 @@ final class FTMZI_Importer {
 				$markdown_parser,
 				$post_date,
 				$post_password,
-				$file_date
+				$file_date,
+				$incremental
 			);
 
 			if ( is_wp_error( $document ) ) {
@@ -724,9 +738,10 @@ final class FTMZI_Importer {
 	 * @param string $post_date Optional site-local post date.
 	 * @param string $post_password Optional post password.
 	 * @param int    $file_date     Optional ZIP entry modification timestamp.
+	 * @param bool   $incremental   Update matched imports instead of creating duplicates.
 	 * @return array|WP_Error
 	 */
-	private function import_document( $markdown_path, $files, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password, $file_date = 0 ) {
+	private function import_document( $markdown_path, $files, $post_type, $post_status, $category_id, $import_remote_images, $markdown_parser, $post_date, $post_password, $file_date, $incremental ) {
 		if ( empty( $files[ $markdown_path ] ) || ! is_readable( $files[ $markdown_path ] ) ) {
 			return new WP_Error(
 				'ftmzi_read_markdown',
@@ -748,7 +763,7 @@ final class FTMZI_Importer {
 		$meta         = $front_matter['meta'];
 		$title        = ! empty( $meta['title'] ) ? $meta['title'] : $heading['title'];
 		$title        = $title ? $title : pathinfo( basename( $markdown_path ), PATHINFO_FILENAME );
-		$title        = $this->decode_title_entities( $title );
+		$title        = sanitize_text_field( $this->decode_title_entities( $title ) );
 		$excerpt      = '';
 
 		if ( ! empty( $meta['excerpt'] ) ) {
@@ -757,12 +772,52 @@ final class FTMZI_Importer {
 			$excerpt = $meta['description'];
 		}
 
+		$slug = '';
+		if ( ! empty( $meta['slug'] ) ) {
+			$slug = sanitize_title( $meta['slug'] );
+		} elseif ( ! empty( $meta['permalink'] ) ) {
+			$permalink_path = wp_parse_url( $meta['permalink'], PHP_URL_PATH );
+			$slug = sanitize_title( rawurldecode( basename( untrailingslashit( (string) $permalink_path ) ) ) );
+		}
+
+		$this->document_assets = array();
+		$this->previous_assets = array();
+		$this->legacy_assets   = array();
+		$source_time           = $this->source_modified_time( $meta, $file_date );
+		$existing              = $incremental ? $this->find_imported_post( $post_type, $slug, $markdown_path, $title ) : null;
+
+		if ( is_wp_error( $existing ) ) {
+			return $existing;
+		}
+
+		if ( $existing ) {
+			if ( ! current_user_can( 'edit_post', $existing->ID ) ) {
+				return new WP_Error( 'ftmzi_incremental_permission', __( 'You cannot edit the matching content item.', 'fangtao-md-io' ) );
+			}
+
+			$state                 = get_post_meta( $existing->ID, self::IMPORT_STATE_META, true );
+			$this->previous_assets = $state['assets'] ?? array();
+			$latest_time           = (int) ( $state['time'] ?? get_post_timestamp( $existing, 'date' ) );
+
+			if ( ( $state['fingerprint'] ?? '' ) !== $this->content_fingerprint( $existing ) ) {
+				$latest_time = max( $latest_time, (int) get_post_timestamp( $existing, 'modified' ) );
+			}
+
+			if ( $source_time <= $latest_time ) {
+				return $this->repair_existing_images( $existing, $markdown_path, $files, $latest_time );
+			}
+
+			if ( ! $this->previous_assets ) {
+				$this->legacy_assets = $this->legacy_attachment_index( $existing->ID );
+			}
+		}
+
 		$warnings         = array();
 		$effective_status = $this->front_matter_status( $meta, $post_type, $post_status );
 		$post_data        = array(
 			'post_type'    => $post_type,
 			'post_status'  => $effective_status,
-			'post_title'   => sanitize_text_field( $title ),
+			'post_title'   => $title,
 			'post_excerpt' => sanitize_textarea_field( $excerpt ),
 			'post_content' => '',
 		);
@@ -771,11 +826,8 @@ final class FTMZI_Importer {
 			$post_data['post_category'] = array( $category_id );
 		}
 
-		if ( ! empty( $meta['slug'] ) ) {
-			$post_data['post_name'] = sanitize_title( $meta['slug'] );
-		} elseif ( ! empty( $meta['permalink'] ) ) {
-			$permalink_path = wp_parse_url( $meta['permalink'], PHP_URL_PATH );
-			$post_data['post_name'] = sanitize_title( rawurldecode( basename( untrailingslashit( (string) $permalink_path ) ) ) );
+		if ( $slug ) {
+			$post_data['post_name'] = $slug;
 		}
 
 		if ( $post_date ) {
@@ -802,7 +854,7 @@ final class FTMZI_Importer {
 			$post_data['post_password'] = substr( sanitize_text_field( $post_password ), 0, 255 );
 		}
 
-		$post_id = wp_insert_post( wp_slash( $post_data ), true );
+		$post_id = $existing ? $existing->ID : wp_insert_post( wp_slash( $post_data ), true );
 
 		if ( is_wp_error( $post_id ) ) {
 			return $post_id;
@@ -820,7 +872,9 @@ final class FTMZI_Importer {
 		);
 
 		if ( is_wp_error( $markdown_content ) ) {
-			$this->delete_failed_import( $post_id );
+			if ( ! $existing ) {
+				$this->delete_failed_import( $post_id );
+			}
 			return $markdown_content;
 		}
 
@@ -834,29 +888,52 @@ final class FTMZI_Importer {
 		$html                = $this->markdown->convert( $markdown_content, $markdown_parser );
 
 		if ( is_wp_error( $html ) ) {
-			$this->delete_failed_import( $post_id );
+			if ( ! $existing ) {
+				$this->delete_failed_import( $post_id );
+			}
 			return $html;
 		}
 
-		$updated = wp_update_post(
-			wp_slash(
-				array(
-					'ID'           => $post_id,
-					'post_content' => $html,
-				)
-			),
-			true
-		);
+		$changes = array( 'post_content' => $html );
+		if ( $existing ) {
+			$changes['post_title'] = $post_data['post_title'];
+			if ( isset( $meta['excerpt'] ) || isset( $meta['description'] ) ) {
+				$changes['post_excerpt'] = $post_data['post_excerpt'];
+			}
+			$changes = array_filter(
+				$changes,
+				static function ( $value, $field ) use ( $existing ) {
+					return $value !== $existing->$field;
+				},
+				ARRAY_FILTER_USE_BOTH
+			);
 
-		if ( is_wp_error( $updated ) ) {
-			$this->delete_failed_import( $post_id );
-			return $updated;
+			if ( ! $this->can_apply_update( $existing ) ) {
+				return new WP_Error( 'ftmzi_incremental_conflict', __( 'The matching content item changed during import. Import it again to recheck.', 'fangtao-md-io' ) );
+			}
 		}
 
-		$this->apply_front_matter_terms( $post_id, $post_type, $meta, $warnings );
+		if ( $changes ) {
+			$changes['ID'] = $post_id;
+			if ( $existing ) {
+				$changes['edit_date'] = true;
+			}
+			$updated = wp_update_post( wp_slash( $changes ), true );
+			if ( is_wp_error( $updated ) ) {
+				if ( ! $existing ) {
+					$this->delete_failed_import( $post_id );
+				}
+				return $updated;
+			}
+		}
+
+		if ( ! $existing ) {
+			$this->apply_front_matter_terms( $post_id, $post_type, $meta, $warnings );
+		}
 
 		$featured_reference     = '';
 		$featured_attachment_id = ! empty( $meta['featured_image_id'] ) ? absint( $meta['featured_image_id'] ) : 0;
+		$explicit_featured      = false;
 
 		foreach ( array( 'featured_image', 'cover', 'image' ) as $featured_key ) {
 			if ( ! empty( $meta[ $featured_key ] ) ) {
@@ -871,6 +948,7 @@ final class FTMZI_Importer {
 
 		if ( $featured_attachment_id && wp_attachment_is_image( $featured_attachment_id ) ) {
 			$first_attachment_id = $featured_attachment_id;
+			$explicit_featured   = true;
 		} elseif ( $featured_reference ) {
 			$existing_attachment_id = $this->is_remote_http_reference( $featured_reference )
 				? attachment_url_to_postid( esc_url_raw( $featured_reference ) )
@@ -885,21 +963,280 @@ final class FTMZI_Importer {
 				$warnings[] = $featured->get_error_message();
 			} else {
 				$first_attachment_id = $featured['id'];
+				$explicit_featured   = true;
 			}
 		}
 
-		if ( $first_attachment_id && post_type_supports( $post_type, 'thumbnail' ) ) {
-			set_post_thumbnail( $post_id, $first_attachment_id );
+		$previous_cover = $existing ? (int) get_post_thumbnail_id( $post_id ) : 0;
+		if ( $previous_cover && ! $explicit_featured ) {
+			// Keep an existing cover unless this import replaced the same archive asset.
+			$first_attachment_id = $previous_cover;
+			foreach ( $this->document_assets as $asset_path => $asset ) {
+				$previous = $this->previous_asset( $asset_path );
+				if ( $previous_cover === (int) ( $previous['id'] ?? 0 ) ) {
+					$first_attachment_id = $asset['id'];
+					break;
+				}
+			}
+		}
+
+		$cover_changed = false;
+		if ( $first_attachment_id && $first_attachment_id !== $previous_cover && post_type_supports( $post_type, 'thumbnail' ) ) {
+			$cover_changed = (bool) set_post_thumbnail( $post_id, $first_attachment_id );
 		}
 
 		update_post_meta( $post_id, '_ftmzi_source_file', sanitize_text_field( $markdown_path ) );
+		$this->save_import_state( $post_id, $source_time, $this->document_assets );
 
 		return array(
-			'id'       => $post_id,
-			'title'    => get_the_title( $post_id ),
-			'file'     => $markdown_path,
-			'warnings' => $warnings,
+			'id'        => $post_id,
+			'title'     => get_the_title( $post_id ),
+			'file'      => $markdown_path,
+			'operation' => $existing ? ( $changes || $cover_changed ? 'updated' : 'unchanged' ) : 'created',
+			'warnings'  => $warnings,
 		);
+	}
+
+	private function find_imported_post( $post_type, $slug, $markdown_path, $title ) {
+		$query = array(
+			'post_type'   => $post_type,
+			'post_status' => array( 'publish', 'draft', 'pending', 'private', 'future' ),
+			'numberposts' => 2,
+			'meta_key'    => '_ftmzi_source_file',
+		);
+		$matches = $slug ? get_posts( $query + array( 'name' => $slug ) ) : array();
+
+		if ( ! $matches ) {
+			$matches = get_posts( $query + array( 'meta_value' => sanitize_text_field( $markdown_path ), 'title' => $title ) );
+		}
+
+		if ( count( $matches ) > 1 ) {
+			return new WP_Error( 'ftmzi_incremental_ambiguous', __( 'More than one imported item matches. Set an explicit slug in the Markdown file before updating.', 'fangtao-md-io' ) );
+		}
+
+		return $matches[0] ?? null;
+	}
+
+	private function source_modified_time( $meta, $file_date ) {
+		$value = $meta['modified'] ?? '';
+		if ( '' === $value ) {
+			if ( $file_date > 0 ) {
+				return $file_date;
+			}
+			$value = $meta['date'] ?? '';
+		}
+
+		if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$/D', $value ) ) {
+			return 0;
+		}
+
+		$date   = date_create_immutable( $value, wp_timezone() );
+		$errors = date_get_last_errors();
+		return $date && empty( $errors['warning_count'] ) && empty( $errors['error_count'] ) ? $date->getTimestamp() : 0;
+	}
+
+	private function save_import_state( $post_id, $source_time, $assets ) {
+		$post = get_post( $post_id );
+		update_post_meta(
+			$post_id,
+			self::IMPORT_STATE_META,
+			wp_slash(
+				array(
+					'time'        => $source_time > 0 ? $source_time : (int) get_post_timestamp( $post, 'modified' ),
+					'fingerprint' => $this->content_fingerprint( $post ),
+					'assets'      => $assets,
+				)
+			)
+		);
+	}
+
+	private function content_fingerprint( $post ) {
+		return hash( 'sha256', serialize( array( $post->post_title, $post->post_content, $post->post_excerpt ) ) );
+	}
+
+	private function can_apply_update( $original ) {
+		clean_post_cache( $original->ID );
+		$current = get_post( $original->ID );
+		return $current && current_user_can( 'edit_post', $original->ID )
+			&& $original->post_status === $current->post_status && $original->post_modified_gmt === $current->post_modified_gmt
+			&& $original->post_title === $current->post_title && $original->post_content === $current->post_content
+			&& $original->post_excerpt === $current->post_excerpt;
+	}
+
+	private function legacy_attachment_index( $post_id ) {
+		$attachments = get_posts(
+			array(
+				'post_parent' => $post_id,
+				'post_type'   => 'attachment',
+				'post_status' => 'inherit',
+				'fields'      => 'ids',
+				'numberposts' => -1,
+			)
+		);
+		$index = array();
+		foreach ( $attachments as $id ) {
+			$name = wp_basename( (string) get_attached_file( $id, true ) );
+			if ( $name ) {
+				$index[ $name ] = array_key_exists( $name, $index ) ? null : array( 'id' => $id );
+			}
+		}
+		return $index;
+	}
+
+	private function previous_asset( $path ) {
+		return $this->previous_assets[ $path ] ?? $this->legacy_assets[ sanitize_file_name( wp_basename( $path ) ) ] ?? null;
+	}
+
+	private function repair_existing_images( $post, $markdown_path, $files, $latest_time ) {
+		$images = array();
+		$image_extensions = self::get_asset_groups()['image'];
+		foreach ( array_keys( $files ) as $path ) {
+			if ( in_array( strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ), $image_extensions, true ) ) {
+				$name = sanitize_file_name( wp_basename( $path ) );
+				$images[ $name ] = array_key_exists( $name, $images ) ? null : $path;
+			}
+		}
+
+		$by_url = array();
+		$by_id  = array();
+		foreach ( $this->previous_assets as $path => $asset ) {
+			$by_url[ $asset['url'] ] = $path;
+			$by_id[ $asset['id'] ]   = $path;
+		}
+
+		$warnings = array();
+		$repaired = array();
+		$repair   = function ( $url, $alt = '', $id = 0 ) use ( $post, $files, $images, $by_url, $by_id, &$warnings, &$repaired ) {
+			$name = sanitize_file_name( wp_basename( rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) ) ) );
+			$path = $by_id[ $id ] ?? $by_url[ $url ] ?? $images[ $name ] ?? null;
+			if ( ! $path || ! $this->image_is_missing( $url ) ) {
+				return null;
+			}
+
+			if ( array_key_exists( $path, $repaired ) ) {
+				return $repaired[ $path ];
+			}
+
+			$hash = $this->previous_assets[ $path ]['hash'] ?? '';
+			if ( ! isset( $files[ $path ] ) || ( $hash && $hash !== hash_file( 'sha256', $files[ $path ] ) ) ) {
+				/* translators: %s: archive asset path. */
+				$warnings[] = sprintf( __( 'Could not repair %s. Its matching image was not found in this version of the archive.', 'fangtao-md-io' ), $path );
+				$repaired[ $path ] = null;
+				return null;
+			}
+
+			$asset = $this->import_archive_asset( $path, $files[ $path ], $post->ID, $alt, false );
+			if ( is_wp_error( $asset ) ) {
+				$warnings[] = $asset->get_error_message();
+				$asset = null;
+			} else {
+				unset( $this->missing_images[ $asset['url'] ] );
+				if ( $this->image_is_missing( $asset['url'] ) ) {
+					/* translators: %s: archive asset path. */
+					$warnings[] = sprintf( __( 'The replacement for %s is not accessible.', 'fangtao-md-io' ), $path );
+					$asset = null;
+				}
+			}
+			$repaired[ $path ] = $asset;
+			return $asset;
+		};
+
+		$tags          = new WP_HTML_Tag_Processor( $post->post_content );
+		$first_image   = true;
+		$body_cover    = null;
+		$body_repaired = false;
+		while ( $tags->next_tag( 'IMG' ) ) {
+			$src = (string) $tags->get_attribute( 'src' );
+			if ( ! $src ) {
+				continue;
+			}
+			$replacement = $repair( $src, sanitize_text_field( (string) $tags->get_attribute( 'alt' ) ) );
+			if ( $first_image ) {
+				$body_cover = $replacement;
+				$first_image = false;
+			}
+			if ( $replacement ) {
+				$body_repaired = true;
+				$tags->set_attribute( 'src', $replacement['url'] );
+				$tags->remove_attribute( 'srcset' );
+				$tags->remove_attribute( 'sizes' );
+				if ( preg_match( '/\bwp-image-\d+\b/', (string) $tags->get_attribute( 'class' ), $class ) ) {
+					$tags->remove_class( $class[0] );
+					$tags->add_class( 'wp-image-' . $replacement['id'] );
+				}
+			}
+		}
+
+		$html     = $tags->get_updated_html();
+		$cover_id = (int) get_post_thumbnail_id( $post );
+		$cover    = $cover_id ? $repair( (string) wp_get_attachment_url( $cover_id ), '', $cover_id ) : $body_cover;
+		$cover    = post_type_supports( $post->post_type, 'thumbnail' ) ? $cover : null;
+
+		if ( $body_repaired || $cover ) {
+			if ( ! $this->can_apply_update( $post ) ) {
+				return new WP_Error( 'ftmzi_incremental_conflict', __( 'The matching content item changed during import. Import it again to recheck.', 'fangtao-md-io' ) );
+			}
+			if ( $html !== $post->post_content ) {
+				$updated = wp_update_post( wp_slash( array( 'ID' => $post->ID, 'post_content' => $html, 'edit_date' => true ) ), true );
+				if ( is_wp_error( $updated ) ) {
+					return $updated;
+				}
+			}
+			if ( $cover ) {
+				$body_repaired = (bool) set_post_thumbnail( $post->ID, $cover['id'] ) || $body_repaired;
+			}
+			if ( $body_repaired ) {
+				$this->save_import_state( $post->ID, $latest_time, array_replace( $this->previous_assets, array_filter( $repaired ) ) );
+			}
+		}
+
+		return array(
+			'id'        => $post->ID,
+			'title'     => get_the_title( $post ),
+			'file'      => $markdown_path,
+			'operation' => $body_repaired ? 'repaired' : 'unchanged',
+			'warnings'  => $warnings,
+		);
+	}
+
+	private function image_is_missing( $url ) {
+		if ( '' === $url ) {
+			return true;
+		}
+		if ( isset( $this->missing_images[ $url ] ) ) {
+			return $this->missing_images[ $url ];
+		}
+
+		$parts   = wp_parse_url( $url );
+		$uploads = wp_get_upload_dir();
+		$basedir = trailingslashit( wp_normalize_path( $uploads['basedir'] ) );
+		$host    = $parts['host'] ?? '';
+		$path    = rawurldecode( $parts['path'] ?? '' );
+
+		if ( ! $host || in_array( $host, array( wp_parse_url( home_url(), PHP_URL_HOST ), wp_parse_url( site_url(), PHP_URL_HOST ) ), true ) ) {
+			$bases   = array( $uploads['baseurl'] );
+			$content = trailingslashit( wp_normalize_path( WP_CONTENT_DIR ) );
+			if ( 0 === strpos( $basedir, $content ) ) {
+				$bases[] = content_url( substr( $basedir, strlen( $content ) ) );
+			}
+			foreach ( $bases as $base ) {
+				if ( $host && $host !== wp_parse_url( $base, PHP_URL_HOST ) ) {
+					continue;
+				}
+				$prefix = trailingslashit( rawurldecode( (string) wp_parse_url( $base, PHP_URL_PATH ) ) );
+				if ( 0 === strpos( $path, $prefix ) ) {
+					$relative = substr( $path, strlen( $prefix ) );
+					if ( $relative && $relative === $this->normalize_archive_path( $relative ) ) {
+						return $this->missing_images[ $url ] = ! is_file( $basedir . $relative );
+					}
+				}
+			}
+			return false;
+		}
+
+		// A transient network error, a permission error, or a redirect is not evidence of a missing file.
+		$response = wp_safe_remote_head( $url, array( 'timeout' => 3, 'redirection' => 0 ) );
+		return $this->missing_images[ $url ] = in_array( (int) wp_remote_retrieve_response_code( $response ), array( 404, 410 ), true );
 	}
 
 	/**
@@ -1136,8 +1473,30 @@ final class FTMZI_Importer {
 			);
 		}
 
+		return $this->import_archive_asset( $resolved, $files[ $resolved ], $post_id, $alt );
+	}
+
+	private function import_archive_asset( $resolved, $source_file, $post_id, $alt, $reuse = true ) {
 		if ( isset( $this->media_cache[ $resolved ] ) ) {
-			return $this->media_cache[ $resolved ];
+			return $this->document_assets[ $resolved ] = $this->media_cache[ $resolved ];
+		}
+
+		$hash     = hash_file( 'sha256', $source_file );
+		$previous = $reuse ? $this->previous_asset( $resolved ) : null;
+		$id       = (int) ( $previous['id'] ?? 0 );
+		if ( $hash && $id && 'attachment' === get_post_type( $id ) ) {
+			$url           = wp_get_attachment_url( $id );
+			$previous_hash = $previous['hash'] ?? '';
+			if ( ! $previous_hash ) {
+				$file          = wp_get_original_image_path( $id, true ) ?: get_attached_file( $id, true );
+				$previous_hash = $file && is_file( $file ) ? hash_file( 'sha256', $file ) : '';
+			}
+
+			if ( $hash === $previous_hash && $url && ! $this->image_is_missing( $previous['url'] ?? $url ) && ! $this->image_is_missing( $url ) ) {
+				$asset = array( 'id' => $id, 'url' => $url, 'hash' => $hash );
+				$this->media_cache[ $resolved ] = $asset;
+				return $this->document_assets[ $resolved ] = $asset;
+			}
 		}
 
 		require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -1146,7 +1505,7 @@ final class FTMZI_Importer {
 
 		$temp_file = wp_tempnam( basename( $resolved ) );
 
-		if ( ! $temp_file || ! copy( $files[ $resolved ], $temp_file ) ) {
+		if ( ! $temp_file || ! copy( $source_file, $temp_file ) ) {
 			return new WP_Error(
 				'ftmzi_prepare_asset',
 				sprintf(
@@ -1220,11 +1579,12 @@ final class FTMZI_Importer {
 		}
 
 		$this->media_cache[ $resolved ] = array(
-			'id'  => (int) $attachment_id,
-			'url' => esc_url_raw( $url ),
+			'id'   => (int) $attachment_id,
+			'url'  => esc_url_raw( $url ),
+			'hash' => $hash,
 		);
 
-		return $this->media_cache[ $resolved ];
+		return $this->document_assets[ $resolved ] = $this->media_cache[ $resolved ];
 	}
 
 	/**

@@ -75,7 +75,7 @@ Open **Markdown > Markdown Import**.
 
 The **Import tasks** list shows progress and a result for each file. The form cannot be submitted again while the import is running. If one selected file creates exactly one content item, the completion notice includes a link to edit it.
 
-Each Markdown file creates one WordPress content item. The import screen supports standard posts, pages, and public custom post types that the current user can edit.
+By default, each Markdown file creates one WordPress content item. The import screen supports standard posts, pages, and public custom post types that the current user can edit.
 
 ZIP archives that do not contain a supported Markdown document are skipped and do not import their bundled assets.
 
@@ -88,6 +88,14 @@ Private visibility and password protection are separate WordPress modes, so the 
 Administrators can set the import form's initial post status and Markdown parser, enable remote image imports, optionally ignore JPEG XMP metadata, choose allowed ZIP asset formats, and configure import limits under **Import Settings**. A blank or zero size limit follows the current PHP/WordPress upload limit. Remote image importing and XMP removal are disabled by default. XMP removal affects only temporary JPEG copies used during import; EXIF metadata and source ZIP files are unchanged.
 
 After an import failure, reproduce the issue on the current plugin version and open **Advanced > Download diagnostic log**. The administrator-only JSON report includes server capabilities, effective import limits, active plugin versions, and recent import results. It excludes passwords, credentials, post content, site URLs, and absolute filesystem paths. Review included filenames and sanitized error messages before sharing the file.
+
+### Incremental Import
+
+On WordPress 6.2 or later, select **Update matching posts and repair missing images** when importing a revised Markdown file or ZIP. Match a previously imported item by its unchanged `slug` or permalink, or by the same Markdown file path and title within the selected post type. Ambiguous matches are not updated. The default new-item import behavior is unchanged.
+
+Only a strictly newer source version can update the existing title, body, or supplied excerpt. Version dates are read from Front Matter `modified` (for example, `2026-07-11T09:00:00+08:00`), then the Markdown file's timestamp inside the ZIP, then Front Matter `date`. The manual publication date applies to new items, not version comparisons. Existing permalinks, publication dates, and visibility are kept.
+
+A ZIP can also repair a missing local image or a cloud image returning HTTP 404 or 410 when the missing image matches a file in the archive. An older or undated copy can repair images without replacing the article text. Keep the original image paths and filenames; do not rely on a filename that matches several archive entries.
 
 ### Markdown Parsers
 
@@ -146,6 +154,7 @@ title: A Calm Living Room
 slug: calm-living-room
 excerpt: A practical guide to creating a calm and comfortable space.
 date: 2026-07-10T12:00:00+08:00
+modified: 2026-07-11T09:00:00+08:00
 status: draft
 password: optional-password
 categories: Furniture News, Buying Guides
@@ -270,9 +279,14 @@ Remote image URLs are preserved by default. An administrator can enable **Automa
 
 ### Does the plugin modify existing posts during import?
 
-No. Each imported Markdown document creates a new content item.
+Only when you select **Update matching posts and repair missing images** and the file matches a previously imported item. See [Incremental Import](#incremental-import).
 
 ## Changelog
+
+### 1.9.22
+
+- Added opt-in incremental imports, newer-version updates, and repair of missing ZIP images.
+- Added the modification date to exported Front Matter.
 
 ### 1.9.21
 

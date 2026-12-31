@@ -545,12 +545,15 @@
 						message = formatString( strings.failed, [ data.message || strings.networkFailed ] );
 					} else if ( 'partial' === data.status ) {
 						message = formatString( strings.partial, [ created, failed ] );
+						if ( data.summary ) {
+							message += ' ' + data.summary;
+						}
 					} else {
-						message = formatString( strings.success, [ created ] );
+						message = data.summary || formatString( strings.success, [ created ] );
 					}
 					if ( files.length === 1 ) {
 						editUrl = data.edit_url || '';
-						detail = created ? data.message || '' : message;
+						detail = created ? [ data.summary, data.message ].filter( Boolean ).join( ' ' ) : message;
 					}
 					updateQueueItem( queueItem, data.status, message, 100 );
 					updateDashboard();

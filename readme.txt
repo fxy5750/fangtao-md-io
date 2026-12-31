@@ -3,7 +3,7 @@ Contributors: fxy5750
 Tags: markdown, import, export, migration, media
 Requires at least: 6.0
 Tested up to: 7.2
-Stable tag: 1.9.21
+Stable tag: 1.9.22
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -44,7 +44,7 @@ Fangtao MD IO provides a focused workflow for moving content between Markdown fi
 * Convert common WordPress HTML and block content to GitHub Flavored Markdown.
 * Package local Media Library images inside `images` and linked media assets inside `media`.
 * Use relative asset references in exported Markdown.
-* Include title, slug, permalink, excerpt, date, post type, status, categories, tags, and featured image Front Matter.
+* Include title, slug, permalink, excerpt, date, modification date, post type, status, categories, tags, and featured image Front Matter.
 
 = ZIP Structure =
 
@@ -105,7 +105,7 @@ Only referenced assets are imported. Administrators can choose the allowed safe 
 
 = Which Front Matter fields are supported during import? =
 
-The importer supports single-line `title`, `slug`, `permalink`, `excerpt`, `date`, `status`, `password`, `categories`, `tags`, `featured_image`, and `featured_image_id` values. `description`, `category`, `tag`, `cover`, and `image` are accepted aliases. Complex or nested YAML values are not supported.
+The importer supports single-line `title`, `slug`, `permalink`, `excerpt`, `date`, `modified`, `status`, `password`, `categories`, `tags`, `featured_image`, and `featured_image_id` values. `description`, `category`, `tag`, `cover`, and `image` are accepted aliases. Complex or nested YAML values are not supported.
 
 Private posts and password-protected posts are separate WordPress visibility modes and cannot be combined.
 
@@ -119,9 +119,14 @@ When a detected OSS integration is enabled but has incomplete bucket and credent
 
 = Does import overwrite existing posts? =
 
-No. Every Markdown document creates a new WordPress content item.
+By default, every Markdown document creates a new item. On WordPress 6.2 or later, enable **Update matching posts and repair missing images** to update a previously imported item. Keep the same slug (or the same source file path and title). Only a newer source version, determined by Front Matter `modified`, the Markdown entry's ZIP modification time, or Front Matter `date`, can replace content. A matching image in the ZIP can repair a broken link without overwriting newer text. Publication dates, visibility, and permalinks are preserved.
 
 == Changelog ==
+
+= 1.9.22 =
+
+* Added opt-in incremental import with version comparison and repair of missing archive images.
+* Exported Markdown now includes the post modification date.
 
 = 1.9.21 =
 
